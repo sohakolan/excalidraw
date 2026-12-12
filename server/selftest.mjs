@@ -55,9 +55,27 @@ test("drawings CRUD with password", async () => {
     const scene = JSON.stringify({ type: "excalidraw", elements: [] });
     const put = await api("/api/drawings/abc-1", {
       method: "PUT",
-      body: JSON.stringify({ name: "Mon dessin", scene }),
+      body: JSON.stringify({
+        name: "Mon dessin",
+        scene,
+        thumbnail: "data:image/png;base64,AAAA",
+      }),
     });
     assert.equal(put.status, 200);
+    const [listed] = await (await api("/api/drawings")).json();
+    assert.equal(listed.thumbnail, "data:image/png;base64,AAAA");
+
+    // a non-PNG "thumbnail" is dropped, never stored
+    await api("/api/drawings/abc-1", {
+      method: "PUT",
+      body: JSON.stringify({
+        name: "Mon dessin",
+        scene,
+        thumbnail: "javascript:alert(1)",
+      }),
+    });
+    const [noThumb] = await (await api("/api/drawings")).json();
+    assert.equal(noThumb.thumbnail, null);
 
     const got = await (await api("/api/drawings/abc-1")).json();
     assert.equal(got.name, "Mon dessin");

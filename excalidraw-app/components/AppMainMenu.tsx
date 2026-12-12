@@ -2,7 +2,7 @@ import {
   loginIcon,
   ExcalLogo,
   eyeIcon,
-  LoadIcon,
+  file,
 } from "@excalidraw/excalidraw/components/icons";
 import { useI18n } from "@excalidraw/excalidraw/i18n";
 import { MainMenu } from "@excalidraw/excalidraw/index";
@@ -33,7 +33,11 @@ export const AppMainMenu: React.FC<{
   return (
     <MainMenu>
       {isServerDrawingsEnabled && (
-        <MainMenu.Item icon={LoadIcon} onSelect={props.onServerDrawingsOpen}>
+        <MainMenu.Item
+          icon={file}
+          shortcut="⌘K"
+          onSelect={props.onServerDrawingsOpen}
+        >
           Mes dessins
         </MainMenu.Item>
       )}
@@ -63,7 +67,6 @@ export const AppMainMenu: React.FC<{
           Excalidraw+
         </MainMenu.ItemLink>
       )}
-      <MainMenu.DefaultItems.Socials />
       {isPlusEnabled && (
         <MainMenu.ItemLink
           icon={loginIcon}

@@ -21,6 +21,7 @@ import { ShareableLinkDialog } from "@excalidraw/excalidraw/components/Shareable
 import Trans from "@excalidraw/excalidraw/components/Trans";
 import {
   APP_NAME,
+  DEFAULT_SIDEBAR,
   EVENT,
   VERSION_TIMEOUT,
   debounce,
@@ -38,14 +39,11 @@ import { loadFromBlob } from "@excalidraw/excalidraw/data/blob";
 import { t } from "@excalidraw/excalidraw/i18n";
 
 import {
-  GithubIcon,
-  XBrandIcon,
-  DiscordIcon,
   ExcalLogo,
   usersIcon,
   exportToPlus,
   share,
-  youtubeIcon,
+  file,
 } from "@excalidraw/excalidraw/components/icons";
 import { isElementLink } from "@excalidraw/element";
 import {
@@ -106,7 +104,6 @@ import Collab, {
 } from "./collab/Collab";
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
-import { ServerDrawingsDialog } from "./components/ServerDrawingsDialog";
 import { scheduleSave as scheduleServerSave } from "./data/serverDrawings";
 import { AppWelcomeScreen } from "./components/AppWelcomeScreen";
 import {
@@ -154,7 +151,7 @@ import { ExcalidrawPlusIframeExport } from "./ExcalidrawPlusIframeExport";
 import "./index.scss";
 
 import { ExcalidrawPlusPromoBanner } from "./components/ExcalidrawPlusPromoBanner";
-import { AppSidebar } from "./components/AppSidebar";
+import { AppSidebar, DRAWINGS_TAB } from "./components/AppSidebar";
 
 import type { CollabAPI } from "./collab/Collab";
 
@@ -416,7 +413,6 @@ const ExcalidrawWrapper = () => {
   }, []);
 
   const [, setShareDialogState] = useAtom(shareDialogStateAtom);
-  const [isServerDrawingsOpen, setServerDrawingsOpen] = useState(false);
   const [collabAPI] = useAtom(collabAPIAtom);
   const [isCollaborating] = useAtomWithInitialValue(isCollaboratingAtom, () => {
     return isCollaborationLink(window.location.href);
@@ -697,6 +693,43 @@ const ExcalidrawWrapper = () => {
       );
     };
   }, [isCollabDisabled, collabAPI, excalidrawAPI, setLangCode, loadImages]);
+
+  const openDrawings = useCallback(() => {
+    excalidrawAPI?.toggleSidebar({
+      name: DEFAULT_SIDEBAR.name,
+      tab: DRAWINGS_TAB,
+    });
+  }, [excalidrawAPI]);
+
+  // ⌘K opens "Mes dessins", unless an element is selected (⌘K = add link)
+  useEffect(() => {
+    if (!isServerDrawingsEnabled || !excalidrawAPI) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.shiftKey ||
+        event.altKey ||
+        event.key.toLowerCase() !== "k"
+      ) {
+        return;
+      }
+      const appState = excalidrawAPI.getAppState();
+      if (
+        appState.editingTextElement ||
+        Object.keys(appState.selectedElementIds).length
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      openDrawings();
+    };
+    window.addEventListener(EVENT.KEYDOWN, onKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener(EVENT.KEYDOWN, onKeyDown, { capture: true });
+  }, [excalidrawAPI, openDrawings]);
 
   useEffect(() => {
     const unloadHandler = (event: BeforeUnloadEvent) => {
@@ -1068,17 +1101,12 @@ const ExcalidrawWrapper = () => {
           isCollabEnabled={isCollabAvailable}
           theme={appTheme}
           refresh={() => forceRefresh((prev) => !prev)}
-          onServerDrawingsOpen={() => setServerDrawingsOpen(true)}
+          onServerDrawingsOpen={openDrawings}
         />
-        {isServerDrawingsOpen && excalidrawAPI && (
-          <ServerDrawingsDialog
-            excalidrawAPI={excalidrawAPI}
-            onClose={() => setServerDrawingsOpen(false)}
-          />
-        )}
         <AppWelcomeScreen
           onCollabDialogOpen={onCollabDialogOpen}
           isCollabEnabled={isCollabAvailable}
+          onServerDrawingsOpen={openDrawings}
         />
         <OverwriteConfirmDialog>
           <OverwriteConfirmDialog.Actions.ExportToImage />
@@ -1144,7 +1172,7 @@ const ExcalidrawWrapper = () => {
           }}
         />
 
-        {isPlusEnabled && <AppSidebar />}
+        {isServerDrawingsEnabled && <AppSidebar />}
 
         {errorMessage && (
           <ErrorDialog onClose={() => setErrorMessage("")}>
@@ -1217,79 +1245,13 @@ const ExcalidrawWrapper = () => {
               },
             },
             {
-              label: "GitHub",
-              icon: GithubIcon,
-              category: DEFAULT_CATEGORIES.links,
-              predicate: true,
-              keywords: [
-                "issues",
-                "bugs",
-                "requests",
-                "report",
-                "features",
-                "social",
-                "community",
-              ],
-              perform: () => {
-                window.open(
-                  "https://github.com/excalidraw/excalidraw",
-                  "_blank",
-                  "noopener noreferrer",
-                );
-              },
-            },
-            {
-              label: t("labels.followUs"),
-              icon: XBrandIcon,
-              category: DEFAULT_CATEGORIES.links,
-              predicate: true,
-              keywords: ["twitter", "contact", "social", "community"],
-              perform: () => {
-                window.open(
-                  "https://x.com/excalidraw",
-                  "_blank",
-                  "noopener noreferrer",
-                );
-              },
-            },
-            {
-              label: t("labels.discordChat"),
-              category: DEFAULT_CATEGORIES.links,
-              predicate: true,
-              icon: DiscordIcon,
-              keywords: [
-                "chat",
-                "talk",
-                "contact",
-                "bugs",
-                "requests",
-                "report",
-                "feedback",
-                "suggestions",
-                "social",
-                "community",
-              ],
-              perform: () => {
-                window.open(
-                  "https://discord.gg/UexuTaE",
-                  "_blank",
-                  "noopener noreferrer",
-                );
-              },
-            },
-            {
-              label: "YouTube",
-              icon: youtubeIcon,
-              category: DEFAULT_CATEGORIES.links,
-              predicate: true,
-              keywords: ["features", "tutorials", "howto", "help", "community"],
-              perform: () => {
-                window.open(
-                  "https://youtube.com/@excalidraw",
-                  "_blank",
-                  "noopener noreferrer",
-                );
-              },
+              label: "Mes dessins",
+              category: DEFAULT_CATEGORIES.app,
+              predicate: isServerDrawingsEnabled,
+              icon: file,
+              shortcut: "⌘K",
+              keywords: ["dessins", "drawings", "ouvrir", "open", "saved"],
+              perform: openDrawings,
             },
             ...(isPlusEnabled
               ? isExcalidrawPlusSignedUser

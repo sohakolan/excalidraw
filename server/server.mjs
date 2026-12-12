@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const MAX_BODY = 50 * 1024 * 1024; // scenes embed images as data URLs
 const ID_RE = /^[a-z0-9-]{1,64}$/;
+const THUMB_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const MAX_THUMB = 400 * 1024;
 const MAX_FAILURES = 10;
 const LOCK_MS = 15 * 60 * 1000;
 
@@ -98,6 +100,15 @@ export const createApp = ({ staticDir, dataDir, password }) => {
 
   const metaPath = (id) => join(dataDir, `${id}.meta.json`);
   const scenePath = (id) => join(dataDir, `${id}.scene.json`);
+  const thumbPath = (id) => join(dataDir, `${id}.thumb.txt`);
+
+  const readThumb = async (id) => {
+    try {
+      return await readFile(thumbPath(id), "utf8");
+    } catch {
+      return null;
+    }
+  };
 
   // write to a temp file then rename, so a crash never leaves half a file
   const writeAtomic = async (path, data) => {
@@ -139,7 +150,14 @@ export const createApp = ({ staticDir, dataDir, password }) => {
     } catch {
       return null;
     }
-    return { name, scene: body.scene };
+    // a PNG data URL preview; anything else means "no preview"
+    const thumbnail =
+      typeof body.thumbnail === "string" &&
+      body.thumbnail.length <= MAX_THUMB &&
+      THUMB_RE.test(body.thumbnail)
+        ? body.thumbnail
+        : null;
+    return { name, scene: body.scene, thumbnail };
   };
 
   const handleApi = async (req, res, path) => {
@@ -159,7 +177,7 @@ export const createApp = ({ staticDir, dataDir, password }) => {
         if (f.endsWith(".meta.json")) {
           const meta = await readMeta(f.slice(0, -".meta.json".length));
           if (meta) {
-            list.push(meta);
+            list.push({ ...meta, thumbnail: await readThumb(meta.id) });
           }
         }
       }
@@ -209,6 +227,11 @@ export const createApp = ({ staticDir, dataDir, password }) => {
       };
       if (input.scene !== undefined) {
         await writeAtomic(scenePath(id), input.scene);
+        if (input.thumbnail) {
+          await writeAtomic(thumbPath(id), input.thumbnail);
+        } else {
+          await rm(thumbPath(id), { force: true });
+        }
       }
       await writeAtomic(metaPath(id), JSON.stringify(meta));
       return send(res, 200, meta);
@@ -217,6 +240,7 @@ export const createApp = ({ staticDir, dataDir, password }) => {
     if (req.method === "DELETE") {
       await rm(scenePath(id), { force: true });
       await rm(metaPath(id), { force: true });
+      await rm(thumbPath(id), { force: true });
       return send(res, 204);
     }
 
