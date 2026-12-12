@@ -1,13 +1,10 @@
 # Self-hosted fork (Vercel-ready)
 
-This fork is configured to run as a **fully static app** and to never call an
-Excalidraw-owned server. It builds to `excalidraw-app/build` and can be
-deployed to Vercel with zero backend.
+This fork is configured to run as a **fully static app** and to never call an Excalidraw-owned server. It builds to `excalidraw-app/build` and can be deployed to Vercel with zero backend.
 
 ## What is disabled by default
 
-Everything below is driven by `.env.production`; leave a value empty to keep
-the feature off, or fill it with your own self-hosted backend to enable it.
+Everything below is driven by `.env.production`; leave a value empty to keep the feature off, or fill it with your own self-hosted backend to enable it.
 
 | Feature | Variable | Default |
 | --- | --- | --- |
@@ -20,11 +17,9 @@ the feature off, or fill it with your own self-hosted backend to enable it.
 | Sentry | `VITE_APP_DISABLE_SENTRY` | `true` |
 | Simple Analytics | removed from `index.html` | — |
 
-Fonts are served from the deployment itself (`/fonts/...`), not from the
-Excalidraw CDN, and there is no Excalidraw+ auto-redirect.
+Fonts are served from the deployment itself (`/fonts/...`), not from the Excalidraw CDN, and there is no Excalidraw+ auto-redirect.
 
-Local features keep working: local storage persistence, `.excalidraw` files,
-export to PNG/SVG, local (IndexedDB) libraries, offline/PWA.
+Local features keep working: local storage persistence, `.excalidraw` files, export to PNG/SVG, local (IndexedDB) libraries, offline/PWA.
 
 ## Deploy on Vercel
 
@@ -46,22 +41,16 @@ vercel --prod   # production deployment
 
 Both features need a backend outside of Vercel static hosting:
 
-- Collaboration: [excalidraw-room](https://github.com/excalidraw/excalidraw-room)
-  (WebSocket server, e.g. on Render/Fly/Railway) → `VITE_APP_WS_SERVER_URL`.
-- Share links: the JSON backend + Firebase project used by the app →
-  `VITE_APP_BACKEND_V2_*` and `VITE_APP_FIREBASE_CONFIG`.
+- Collaboration: [excalidraw-room](https://github.com/excalidraw/excalidraw-room) (WebSocket server, e.g. on Render/Fly/Railway) → `VITE_APP_WS_SERVER_URL`.
+- Share links: the JSON backend + Firebase project used by the app → `VITE_APP_BACKEND_V2_*` and `VITE_APP_FIREBASE_CONFIG`.
 
 Then set the variables in the Vercel project settings and redeploy.
 
 ## Docker + "Mes dessins" (server-side saves)
 
-The Docker image runs `server/server.mjs`: it serves the app and a small API
-that stores drawings in `/data` (mount a volume there). Drawings are listed in
-the main menu under **Mes dessins** and auto-saved while you draw.
+The Docker image runs `server/server.mjs`: it serves the app and a small API that stores drawings in `/data` (mount a volume there). Drawings are listed in the main menu under **Mes dessins** and auto-saved while you draw.
 
-- `DRAWINGS_PASSWORD` (required): password asked by the app; without it the
-  API stays disabled.
+- `DRAWINGS_PASSWORD` (required): password asked by the app; without it the API stays disabled.
 - Port `8080`, data in `/data`.
-- Image published to `ghcr.io/sohakolan/excalidraw` by `.github/workflows/ghcr.yml`
-  on every push to `master`.
+- Image published to `ghcr.io/sohakolan/excalidraw` by `.github/workflows/ghcr.yml` on every push to `master`.
 - Server self-test: `node --test server/selftest.mjs`.
