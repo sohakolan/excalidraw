@@ -93,6 +93,7 @@ import {
   isCollabEnabled,
   isExcalidrawPlusSignedUser,
   isPlusEnabled,
+  isServerDrawingsEnabled,
   isSharingEnabled,
   STORAGE_KEYS,
   SYNC_BROWSER_TABS_TIMEOUT,
@@ -105,6 +106,8 @@ import Collab, {
 } from "./collab/Collab";
 import { AppFooter } from "./components/AppFooter";
 import { AppMainMenu } from "./components/AppMainMenu";
+import { ServerDrawingsDialog } from "./components/ServerDrawingsDialog";
+import { scheduleSave as scheduleServerSave } from "./data/serverDrawings";
 import { AppWelcomeScreen } from "./components/AppWelcomeScreen";
 import {
   ExportToExcalidrawPlus,
@@ -413,6 +416,7 @@ const ExcalidrawWrapper = () => {
   }, []);
 
   const [, setShareDialogState] = useAtom(shareDialogStateAtom);
+  const [isServerDrawingsOpen, setServerDrawingsOpen] = useState(false);
   const [collabAPI] = useAtom(collabAPIAtom);
   const [isCollaborating] = useAtomWithInitialValue(isCollaboratingAtom, () => {
     return isCollaborationLink(window.location.href);
@@ -760,6 +764,10 @@ const ExcalidrawWrapper = () => {
       });
     }
 
+    if (isServerDrawingsEnabled && !collabAPI?.isCollaborating()) {
+      scheduleServerSave(elements, appState, files);
+    }
+
     // Render the debug scene if the debug canvas is available
     if (debugCanvasRef.current && excalidrawAPI) {
       debugRenderer(
@@ -1060,7 +1068,14 @@ const ExcalidrawWrapper = () => {
           isCollabEnabled={isCollabAvailable}
           theme={appTheme}
           refresh={() => forceRefresh((prev) => !prev)}
+          onServerDrawingsOpen={() => setServerDrawingsOpen(true)}
         />
+        {isServerDrawingsOpen && excalidrawAPI && (
+          <ServerDrawingsDialog
+            excalidrawAPI={excalidrawAPI}
+            onClose={() => setServerDrawingsOpen(false)}
+          />
+        )}
         <AppWelcomeScreen
           onCollabDialogOpen={onCollabDialogOpen}
           isCollabEnabled={isCollabAvailable}

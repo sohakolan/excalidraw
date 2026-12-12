@@ -13,8 +13,20 @@ ARG NODE_ENV=production
 
 RUN npm_config_target_arch=${TARGETARCH} yarn build:app:docker
 
-FROM nginx:stable-alpine-slim@sha256:2c605dbeab79a6b2a63340474fe58119d0ef95bdc4b1f41df0aa689659b3d13b
+FROM node:24-alpine
 
-COPY --from=build /opt/node_app/excalidraw-app/build /usr/share/nginx/html
+WORKDIR /app
 
-HEALTHCHECK CMD wget -q -O /dev/null http://localhost || exit 1
+COPY --from=build /opt/node_app/excalidraw-app/build ./build
+COPY server/server.mjs ./server.mjs
+
+# drawings are stored here: mount a volume on it
+RUN mkdir /data && chown node:node /data
+VOLUME /data
+
+ENV PORT=8080 DATA_DIR=/data
+USER node
+EXPOSE 8080
+
+HEALTHCHECK CMD wget -q -O /dev/null http://localhost:8080 || exit 1
+CMD ["node", "server.mjs"]

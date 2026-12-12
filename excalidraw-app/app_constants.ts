@@ -74,3 +74,6 @@ export const isPlusEnabled = !!import.meta.env.VITE_APP_PLUS_LP;
 export const isLibraryStoreEnabled = !!import.meta.env.VITE_APP_LIBRARY_URL;
 export const isLibraryPublishEnabled = !!import.meta.env
   .VITE_APP_LIBRARY_BACKEND;
+// needs server/server.mjs serving the app (Docker image), not static hosting
+export const isServerDrawingsEnabled =
+  import.meta.env.VITE_APP_DRAWINGS_ENABLED === "true";

@@ -2,6 +2,7 @@ import {
   loginIcon,
   ExcalLogo,
   eyeIcon,
+  LoadIcon,
 } from "@excalidraw/excalidraw/components/icons";
 import { useI18n } from "@excalidraw/excalidraw/i18n";
 import { MainMenu } from "@excalidraw/excalidraw/index";
@@ -12,7 +13,11 @@ import { isDevEnv } from "@excalidraw/common";
 import type { Theme } from "@excalidraw/element/types";
 
 import { LanguageList } from "../app-language/LanguageList";
-import { isExcalidrawPlusSignedUser, isPlusEnabled } from "../app_constants";
+import {
+  isExcalidrawPlusSignedUser,
+  isPlusEnabled,
+  isServerDrawingsEnabled,
+} from "../app_constants";
 
 import { saveDebugState } from "./DebugCanvas";
 
@@ -22,10 +27,16 @@ export const AppMainMenu: React.FC<{
   isCollabEnabled: boolean;
   theme: Theme | "system";
   refresh: () => void;
+  onServerDrawingsOpen: () => void;
 }> = React.memo((props) => {
   const { t } = useI18n();
   return (
     <MainMenu>
+      {isServerDrawingsEnabled && (
+        <MainMenu.Item icon={LoadIcon} onSelect={props.onServerDrawingsOpen}>
+          Mes dessins
+        </MainMenu.Item>
+      )}
       <MainMenu.DefaultItems.LoadScene />
       <MainMenu.DefaultItems.SaveToActiveFile />
       <MainMenu.DefaultItems.Export />
