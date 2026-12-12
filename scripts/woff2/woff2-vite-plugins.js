@@ -1,7 +1,7 @@
 // Self-hosted fork: fonts are served from the app's own origin, not the
 // Excalidraw DigitalOcean CDN.
 const OSS_FONTS_CDN = "/";
-const OSS_FONTS_PREFIX = OSS_FONTS_CDN.replace(/\/+$/, "") + "/";
+const OSS_FONTS_PREFIX = `${OSS_FONTS_CDN.replace(/\/+$/, "")}/`;
 const OSS_FONTS_FALLBACK = "/";
 
 /**
