@@ -14,6 +14,8 @@ import type {
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types";
 
+import { isCollaborationLink } from ".";
+
 // Drawings saved on our own server (see server/server.mjs).
 export type ServerDrawing = {
   id: string;
@@ -49,6 +51,20 @@ let current: Current = (() => {
   }
 })();
 let status: SaveStatus = { state: "idle" };
+
+// A room link loads someone else's scene: it must never be auto-saved over
+// the drawing that was open here. Detach before the room scene arrives.
+const detachForRoomLink = () => {
+  if (current && isCollaborationLink(window.location.href)) {
+    current = null;
+    localStorage.removeItem(CURRENT_KEY);
+  }
+};
+detachForRoomLink();
+window.addEventListener("hashchange", () => {
+  detachForRoomLink();
+  notify();
+});
 let drawings: ServerDrawing[] | null = null;
 let loggedIn = !!localStorage.getItem(PASSWORD_KEY);
 

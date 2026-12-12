@@ -1,3 +1,7 @@
+// Collaboration storage on our own server (server/server.mjs, /api/collab/*)
+// instead of Firebase. Function names are kept so the collab code is
+// unchanged. Everything stored is encrypted here with the room key, which
+// never leaves the browsers.
 import { reconcileElements } from "@excalidraw/excalidraw";
 import { MIME_TYPES, toBrandedType } from "@excalidraw/common";
 import { decompressData } from "@excalidraw/excalidraw/data/encode";
@@ -21,72 +25,52 @@ import type {
   DataURL,
 } from "@excalidraw/excalidraw/types";
 
-import { FILE_CACHE_MAX_AGE_SEC } from "../app_constants";
-
 import { getSyncableElements } from ".";
 
 import type { SyncableExcalidrawElement } from ".";
 import type Portal from "../collab/Portal";
 import type { Socket } from "socket.io-client";
-import type { Bytes } from "firebase/firestore";
-import type { UploadMetadata } from "firebase/storage";
 
-// private
-// -----------------------------------------------------------------------------
+const COLLAB_API = "/api/collab";
 
-let FIREBASE_CONFIG: Record<string, any>;
-try {
-  FIREBASE_CONFIG = JSON.parse(import.meta.env.VITE_APP_FIREBASE_CONFIG);
-} catch (error: any) {
-  console.warn(
-    `Error JSON parsing firebase config. Supplied value: ${
-      import.meta.env.VITE_APP_FIREBASE_CONFIG
-    }`,
-  );
-  FIREBASE_CONFIG = {};
-}
-
-const lazy = <T>(load: () => Promise<T>) => {
-  let promise: Promise<T> | null = null;
-  return () =>
-    (promise ??= load().catch((error) => {
-      promise = null;
-      throw error;
-    }));
+type StoredScene = {
+  sceneVersion: number;
+  iv: string;
+  ciphertext: string;
 };
 
-const _initializeFirebase = lazy(async () => {
-  const sdk = await import("./firebaseSDK");
-  return { sdk, app: sdk.initializeApp(FIREBASE_CONFIG) };
-});
+const toBase64 = (bytes: Uint8Array) => {
+  let binary = "";
+  // chunked: String.fromCharCode(...bytes) overflows the stack on big scenes
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+};
 
-const _loadFirestore = lazy(async () => {
-  const { sdk, app } = await _initializeFirebase();
-  const { getFirestore, doc, getDoc, runTransaction, Bytes } = sdk;
-  return { firestore: getFirestore(app), doc, getDoc, runTransaction, Bytes };
-});
+const fromBase64 = (base64: string) =>
+  Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
-const _loadStorage = lazy(async () => {
-  const { sdk, app } = await _initializeFirebase();
-  const { getStorage, ref, uploadBytes } = sdk;
-  return { storage: getStorage(app), ref, uploadBytes };
-});
+const filePath = (prefix: string, id: string) =>
+  `${COLLAB_API}/files/${prefix.replace(/^\/+/, "")}/${id}`;
 
-// -----------------------------------------------------------------------------
+const putBytes = async (url: string, data: Blob | Uint8Array) => {
+  const res = await fetch(url, {
+    method: "PUT",
+    body: data as Blob | Uint8Array<ArrayBuffer>,
+  });
+  if (!res.ok) {
+    throw new Error(`Upload failed (${res.status})`);
+  }
+};
 
 export const uploadBytesToFirebase = async (
   path: string,
   data: Blob | Uint8Array,
-  metadata?: UploadMetadata,
+  _metadata?: unknown,
 ) => {
-  const { storage, ref, uploadBytes } = await _loadStorage();
-  return uploadBytes(ref(storage, path), data, metadata);
-};
-
-type FirebaseStoredScene = {
-  sceneVersion: number;
-  iv: Bytes;
-  ciphertext: Bytes;
+  const slash = path.lastIndexOf("/");
+  await putBytes(filePath(path.slice(0, slash), path.slice(slash + 1)), data);
 };
 
 const encryptElements = async (
@@ -101,17 +85,29 @@ const encryptElements = async (
 };
 
 const decryptElements = async (
-  data: FirebaseStoredScene,
+  data: StoredScene,
   roomKey: string,
 ): Promise<readonly ExcalidrawElement[]> => {
-  const ciphertext = data.ciphertext.toUint8Array() as Uint8Array<ArrayBuffer>;
-  const iv = data.iv.toUint8Array() as Uint8Array<ArrayBuffer>;
-
-  const decrypted = await decryptData(iv, ciphertext, roomKey);
+  const decrypted = await decryptData(
+    fromBase64(data.iv),
+    fromBase64(data.ciphertext),
+    roomKey,
+  );
   const decodedData = new TextDecoder("utf-8").decode(
     new Uint8Array(decrypted),
   );
   return JSON.parse(decodedData);
+};
+
+const fetchScene = async (roomId: string): Promise<StoredScene | null> => {
+  const res = await fetch(`${COLLAB_API}/scenes/${roomId}`);
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    throw new Error(`Loading the room failed (${res.status})`);
+  }
+  return res.json();
 };
 
 class FirebaseSceneVersionCache {
@@ -148,21 +144,13 @@ export const saveFilesToFirebase = async ({
   prefix: string;
   files: { id: FileId; buffer: Uint8Array }[];
 }) => {
-  // failing to load the SDK must fail the whole save rather than be reported
-  // per file as `erroredFiles` (which share links ignore, and collab never
-  // retries)
-  const { storage, ref, uploadBytes } = await _loadStorage();
-
   const erroredFiles: FileId[] = [];
   const savedFiles: FileId[] = [];
 
   await Promise.all(
     files.map(async ({ id, buffer }) => {
       try {
-        const storageRef = ref(storage, `${prefix}/${id}`);
-        await uploadBytes(storageRef, buffer, {
-          cacheControl: `public, max-age=${FILE_CACHE_MAX_AGE_SEC}`,
-        });
+        await putBytes(filePath(prefix, id), buffer);
         savedFiles.push(id);
       } catch (error: any) {
         erroredFiles.push(id);
@@ -173,18 +161,16 @@ export const saveFilesToFirebase = async ({
   return { savedFiles, erroredFiles };
 };
 
-const createFirebaseSceneDocument = async (
+const createStoredScene = async (
   elements: readonly SyncableExcalidrawElement[],
   roomKey: string,
-) => {
-  const sceneVersion = getSceneVersion(elements);
+): Promise<StoredScene> => {
   const { ciphertext, iv } = await encryptElements(roomKey, elements);
-  const { Bytes } = await _loadFirestore();
   return {
-    sceneVersion,
-    ciphertext: Bytes.fromUint8Array(new Uint8Array(ciphertext)),
-    iv: Bytes.fromUint8Array(iv),
-  } as FirebaseStoredScene;
+    sceneVersion: getSceneVersion(elements),
+    ciphertext: toBase64(new Uint8Array(ciphertext)),
+    iv: toBase64(iv),
+  };
 };
 
 export const saveToFirebase = async (
@@ -203,43 +189,35 @@ export const saveToFirebase = async (
     return null;
   }
 
-  const { firestore, doc, runTransaction } = await _loadFirestore();
-  const docRef = doc(firestore, "scenes", roomId);
+  // merge with what another collaborator may have stored meanwhile
+  // shortcut: read-then-write, not atomic like Firebase's transaction; two
+  // saves at the same instant can drop one, which the next save repairs
+  const prevStoredScene = await fetchScene(roomId);
+  const toStore = prevStoredScene
+    ? getSyncableElements(
+        reconcileElements(
+          elements,
+          getSyncableElements(
+            restoreElements(
+              await decryptElements(prevStoredScene, roomKey),
+              null,
+            ),
+          ) as OrderedExcalidrawElement[] as RemoteExcalidrawElement[],
+          appState,
+        ),
+      )
+    : elements;
 
-  const storedScene = await runTransaction(firestore, async (transaction) => {
-    const snapshot = await transaction.get(docRef);
-
-    if (!snapshot.exists()) {
-      const storedScene = await createFirebaseSceneDocument(elements, roomKey);
-
-      transaction.set(docRef, storedScene);
-
-      return storedScene;
-    }
-
-    const prevStoredScene = snapshot.data() as FirebaseStoredScene;
-    const prevStoredElements = getSyncableElements(
-      restoreElements(await decryptElements(prevStoredScene, roomKey), null),
-    );
-    const reconciledElements = getSyncableElements(
-      reconcileElements(
-        elements,
-        prevStoredElements as OrderedExcalidrawElement[] as RemoteExcalidrawElement[],
-        appState,
-      ),
-    );
-
-    const storedScene = await createFirebaseSceneDocument(
-      reconciledElements,
-      roomKey,
-    );
-
-    transaction.update(docRef, storedScene);
-
-    // Return the stored elements as the in memory `reconciledElements` could have mutated in the meantime
-    return storedScene;
+  const storedScene = await createStoredScene(toStore, roomKey);
+  const res = await fetch(`${COLLAB_API}/scenes/${roomId}`, {
+    method: "PUT",
+    body: JSON.stringify(storedScene),
   });
+  if (!res.ok) {
+    throw new Error(`Saving the room failed (${res.status})`);
+  }
 
+  // return the stored elements as the in memory ones could have mutated
   const storedElements = getSyncableElements(
     restoreElements(await decryptElements(storedScene, roomKey), null),
   );
@@ -254,13 +232,10 @@ export const loadFromFirebase = async (
   roomKey: string,
   socket: Socket | null,
 ): Promise<readonly SyncableExcalidrawElement[] | null> => {
-  const { firestore, doc, getDoc } = await _loadFirestore();
-  const docRef = doc(firestore, "scenes", roomId);
-  const docSnap = await getDoc(docRef);
-  if (!docSnap.exists()) {
+  const storedScene = await fetchScene(roomId);
+  if (!storedScene) {
     return null;
   }
-  const storedScene = docSnap.data() as FirebaseStoredScene;
   const elements = getSyncableElements(
     restoreElements(await decryptElements(storedScene, roomKey), null, {
       deleteInvisibleElements: true,
@@ -285,10 +260,7 @@ export const loadFilesFromFirebase = async (
   await Promise.all(
     [...new Set(filesIds)].map(async (id) => {
       try {
-        const url = `https://firebasestorage.googleapis.com/v0/b/${
-          FIREBASE_CONFIG.storageBucket
-        }/o/${encodeURIComponent(prefix.replace(/^\//, ""))}%2F${id}`;
-        const response = await fetch(`${url}?alt=media`);
+        const response = await fetch(filePath(prefix, id));
         if (response.status < 400) {
           const arrayBuffer = await response.arrayBuffer();
 

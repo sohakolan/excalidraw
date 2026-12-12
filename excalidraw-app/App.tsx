@@ -797,7 +797,7 @@ const ExcalidrawWrapper = () => {
       });
     }
 
-    if (isServerDrawingsEnabled && !collabAPI?.isCollaborating()) {
+    if (isServerDrawingsEnabled) {
       scheduleServerSave(elements, appState, files);
     }
 
@@ -1077,7 +1077,11 @@ const ExcalidrawWrapper = () => {
               <LiveCollaborationTrigger
                 isCollaborating={isCollaborating}
                 onSelect={() =>
-                  setShareDialogState({ isOpen: true, type: "share" })
+                  setShareDialogState({
+                    isOpen: true,
+                    // share links need a backend we don't run
+                    type: isSharingEnabled ? "share" : "collaborationOnly",
+                  })
                 }
                 editorInterface={editorInterface}
               />
@@ -1241,7 +1245,11 @@ const ExcalidrawWrapper = () => {
                 "invite",
               ],
               perform: async () => {
-                setShareDialogState({ isOpen: true, type: "share" });
+                setShareDialogState({
+                  isOpen: true,
+                  // share links need a backend we don't run
+                  type: isSharingEnabled ? "share" : "collaborationOnly",
+                });
               },
             },
             {

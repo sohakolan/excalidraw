@@ -54,3 +54,9 @@ The Docker image runs `server/server.mjs`: it serves the app and a small API tha
 - Port `8080`, data in `/data`.
 - Image published to `ghcr.io/sohakolan/excalidraw` by `.github/workflows/ghcr.yml` on every push to `master`.
 - Server self-test: `node --test server/selftest.mjs`.
+
+## Live collaboration
+
+- WebSocket relay: the official `excalidraw/excalidraw-room` image, routed by Traefik on the same domain under `/socket.io` (`VITE_APP_WS_SERVER_URL=/`).
+- Room scenes and images are stored by `server/server.mjs` under `/data/collab` instead of Firebase. They are encrypted in the browser with the key from the room link, so the server never sees their content.
+- Joining a room never auto-saves over the drawing that was open in "Mes dessins"; save the room scene explicitly if you want to keep it.

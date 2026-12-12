@@ -116,3 +116,49 @@ test("locks out after repeated wrong passwords", async () => {
     server.close();
   }
 });
+
+test("collab storage: no password, validated paths, round trip", async () => {
+  const { server, base } = await setup();
+  try {
+    const scene = JSON.stringify({
+      sceneVersion: 3,
+      iv: "aXY=",
+      ciphertext: "Y3Q=",
+    });
+    assert.equal((await fetch(`${base}/api/collab/scenes/room1`)).status, 404);
+    const put = await fetch(`${base}/api/collab/scenes/room1`, {
+      method: "PUT",
+      body: scene,
+    });
+    assert.equal(put.status, 204);
+    assert.equal(
+      await (await fetch(`${base}/api/collab/scenes/room1`)).text(),
+      scene,
+    );
+    assert.equal(
+      (
+        await fetch(`${base}/api/collab/scenes/room1`, {
+          method: "PUT",
+          body: "{}",
+        })
+      ).status,
+      400,
+    );
+
+    const bytes = new Uint8Array([1, 2, 3, 255]);
+    await fetch(`${base}/api/collab/files/files/rooms/room1/f1`, {
+      method: "PUT",
+      body: bytes,
+    });
+    const got = await fetch(`${base}/api/collab/files/files/rooms/room1/f1`);
+    assert.deepEqual(new Uint8Array(await got.arrayBuffer()), bytes);
+
+    assert.equal(
+      (await fetch(`${base}/api/collab/files/..%2f..%2fx`)).status,
+      404,
+    );
+    assert.equal((await fetch(`${base}/api/collab/other/x`)).status, 404);
+  } finally {
+    server.close();
+  }
+});

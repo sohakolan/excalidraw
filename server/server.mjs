@@ -1,5 +1,6 @@
-// Serves the built app and a small password-protected API to store drawings
-// on disk (one scene file + one meta file per drawing). No dependencies.
+// Serves the built app, a small password-protected API to store drawings on
+// disk (scene + meta + thumbnail files per drawing), and the storage used by
+// live collaboration (replaces Firebase). No dependencies.
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   mkdir,
@@ -10,13 +11,16 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join, resolve, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const MAX_BODY = 50 * 1024 * 1024; // scenes embed images as data URLs
 const ID_RE = /^[a-z0-9-]{1,64}$/;
 const THUMB_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 const MAX_THUMB = 400 * 1024;
+const COLLAB_SEGMENT_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_COLLAB_SCENE = 20 * 1024 * 1024;
+const MAX_COLLAB_FILE = 10 * 1024 * 1024;
 const MAX_FAILURES = 10;
 const LOCK_MS = 15 * 60 * 1000;
 
@@ -81,20 +85,20 @@ export const createApp = ({ staticDir, dataDir, password }) => {
     return 401;
   };
 
-  const readBody = (req) =>
+  const readBody = (req, max = MAX_BODY) =>
     new Promise((ok, fail) => {
       const chunks = [];
       let size = 0;
       req.on("data", (c) => {
         size += c.length;
-        if (size > MAX_BODY) {
+        if (size > max) {
           fail(Object.assign(new Error("too large"), { status: 413 }));
           req.destroy();
           return;
         }
         chunks.push(c);
       });
-      req.on("end", () => ok(Buffer.concat(chunks).toString("utf8")));
+      req.on("end", () => ok(Buffer.concat(chunks)));
       req.on("error", fail);
     });
 
@@ -209,7 +213,7 @@ export const createApp = ({ staticDir, dataDir, password }) => {
     }
 
     if (req.method === "PUT" || req.method === "PATCH") {
-      const input = parseInput(await readBody(req), {
+      const input = parseInput((await readBody(req)).toString("utf8"), {
         requireScene: req.method === "PUT",
       });
       if (!input) {
@@ -241,6 +245,68 @@ export const createApp = ({ staticDir, dataDir, password }) => {
       await rm(scenePath(id), { force: true });
       await rm(metaPath(id), { force: true });
       await rm(thumbPath(id), { force: true });
+      return send(res, 204);
+    }
+
+    return send(res, 405, { error: 405 });
+  };
+
+  // Collaboration data is end-to-end encrypted by the browsers (the key is in
+  // the room link and never reaches us), so it needs no password.
+  const handleCollab = async (req, res, path) => {
+    const [kind, ...segments] = path.slice("/api/collab/".length).split("/");
+    const valid =
+      (kind === "scenes" && segments.length === 1) ||
+      (kind === "files" && segments.length >= 1 && segments.length <= 6);
+    if (!valid || !segments.every((s) => COLLAB_SEGMENT_RE.test(s))) {
+      return send(res, 404, { error: 404 });
+    }
+    const file =
+      join(dataDir, "collab", kind, ...segments) +
+      (kind === "scenes" ? ".json" : "");
+
+    if (req.method === "GET") {
+      let data;
+      try {
+        data = await readFile(file);
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+          return send(res, 404, { error: 404 });
+        }
+        throw error;
+      }
+      res.writeHead(200, {
+        "content-type":
+          kind === "scenes" ? MIME[".json"] : "application/octet-stream",
+        // files are content-addressed: an id never changes content
+        "cache-control":
+          kind === "files" ? "public, max-age=31536000, immutable" : "no-store",
+      });
+      return res.end(data);
+    }
+
+    if (req.method === "PUT") {
+      const body = await readBody(
+        req,
+        kind === "scenes" ? MAX_COLLAB_SCENE : MAX_COLLAB_FILE,
+      );
+      if (kind === "scenes") {
+        let scene;
+        try {
+          scene = JSON.parse(body.toString("utf8"));
+        } catch {
+          return send(res, 400, { error: 400 });
+        }
+        if (
+          typeof scene?.sceneVersion !== "number" ||
+          typeof scene.iv !== "string" ||
+          typeof scene.ciphertext !== "string"
+        ) {
+          return send(res, 400, { error: 400 });
+        }
+      }
+      await mkdir(dirname(file), { recursive: true });
+      await writeAtomic(file, body);
       return send(res, 204);
     }
 
@@ -279,6 +345,9 @@ export const createApp = ({ staticDir, dataDir, password }) => {
       const path = new URL(req.url, "http://x").pathname;
       if (path === "/api/auth" || path.startsWith("/api/drawings")) {
         return await handleApi(req, res, path);
+      }
+      if (path.startsWith("/api/collab/")) {
+        return await handleCollab(req, res, path);
       }
       if (req.method !== "GET" && req.method !== "HEAD") {
         return send(res, 405, "method not allowed");
